@@ -5,6 +5,32 @@ import { ModalOverlay } from "../../components/ModalOverlay";
 import type { Job } from "../../types";
 import { VisitTimeFields } from "./VisitTimeFields";
 
+type CostKey =
+  | "discount"
+  | "special_purchases"
+  | "stage_mover_cost"
+  | "stage_labor_cost"
+  | "stage_other_cost"
+  | "destage_mover_cost"
+  | "destage_labor_cost"
+  | "destage_other_cost";
+
+const COST_KEYS: CostKey[] = [
+  "discount",
+  "special_purchases",
+  "stage_mover_cost",
+  "stage_labor_cost",
+  "stage_other_cost",
+  "destage_mover_cost",
+  "destage_labor_cost",
+  "destage_other_cost",
+];
+
+const VISIT_COSTS: { label: string; keys: [CostKey, CostKey, CostKey] }[] = [
+  { label: "Staging day costs", keys: ["stage_mover_cost", "stage_labor_cost", "stage_other_cost"] },
+  { label: "Destaging day costs", keys: ["destage_mover_cost", "destage_labor_cost", "destage_other_cost"] },
+];
+
 interface EditJobModalProps {
   job: Job;
   onClose: () => void;
@@ -43,6 +69,8 @@ export function EditJobModal({ job, onClose }: EditJobModalProps) {
     market_value: moneyField(job.market_value),
     extension_amount: moneyField(job.extension_amount),
     total_paid: moneyField(job.total_paid),
+    referred_by: job.referred_by ?? "",
+    ...(Object.fromEntries(COST_KEYS.map((k) => [k, moneyField(job[k])])) as Record<CostKey, string>),
     notes: job.notes ?? "",
     stage_start_time: job.stage_start_time ?? "",
     stage_end_time: job.stage_end_time ?? "",
@@ -72,7 +100,12 @@ export function EditJobModal({ job, onClose }: EditJobModalProps) {
     const marketValue = parseMoney(form.market_value);
     const extensionAmount = parseMoney(form.extension_amount);
     const totalPaid = parseMoney(form.total_paid);
+    const costs = Object.fromEntries(COST_KEYS.map((k) => [k, parseMoney(form[k])])) as Record<
+      CostKey,
+      number | null | undefined
+    >;
     if (
+      COST_KEYS.some((k) => costs[k] === undefined) ||
       amount === undefined ||
       monthlyRate === undefined ||
       marketValue === undefined ||
@@ -105,6 +138,8 @@ export function EditJobModal({ job, onClose }: EditJobModalProps) {
         market_value: marketValue,
         extension_amount: extensionAmount,
         total_paid: totalPaid,
+        referred_by: form.referred_by.trim() || null,
+        ...(costs as Record<CostKey, number | null>),
         notes: form.notes.trim() || undefined,
       });
       onClose();
@@ -220,6 +255,43 @@ export function EditJobModal({ job, onClose }: EditJobModalProps) {
                     <input className="input-field" inputMode="decimal" value={form.total_paid} onChange={(e) => set("total_paid", e.target.value)} />
                   </div>
                 </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 14 }}>
+                  <div>
+                    <label className="form-label">Referred by</label>
+                    <input className="input-field" value={form.referred_by} onChange={(e) => set("referred_by", e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="form-label">Discount</label>
+                    <input className="input-field" inputMode="decimal" value={form.discount} onChange={(e) => set("discount", e.target.value)} />
+                  </div>
+                </div>
+                <div style={{ marginTop: 14 }}>
+                  <label className="form-label">Special purchases</label>
+                  <input className="input-field" inputMode="decimal" value={form.special_purchases} onChange={(e) => set("special_purchases", e.target.value)} />
+                </div>
+                {VISIT_COSTS.map((group) => (
+                  <div key={group.label} style={{ marginTop: 14 }}>
+                    <label className="form-label">{group.label}</label>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+                      {group.keys.map((k, i) => (
+                        <label key={k} style={{ display: "block" }}>
+                          <span style={{ display: "block", fontSize: 11, color: "var(--text-tertiary)", marginBottom: 4 }}>
+                            {["Movers", "Labor", "Other"][i]}
+                          </span>
+                          <input
+                            className="input-field"
+                            inputMode="decimal"
+                            value={form[k]}
+                            onChange={(e) => set(k, e.target.value)}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <p style={{ fontSize: 11, color: "var(--text-tertiary)", marginTop: 6 }}>
+                  Optional. Leave blank if not tracked; Reports only count costs on jobs that have them.
+                </p>
               </div>
             )}
           </div>

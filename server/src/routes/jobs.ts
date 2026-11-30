@@ -27,6 +27,33 @@ function parseOptionalDecimal(value: unknown): number | null | undefined {
   return n;
 }
 
+/** Tracking-sheet money fields: referral discount, special purchases and per-visit costs. */
+const COST_FIELDS = [
+  "discount",
+  "special_purchases",
+  "stage_mover_cost",
+  "stage_labor_cost",
+  "stage_other_cost",
+  "destage_mover_cost",
+  "destage_labor_cost",
+  "destage_other_cost",
+] as const;
+
+/**
+ * Parse the COST_FIELDS present on a request body. Omitted fields are left out
+ * of the result; returns null when any present field is invalid.
+ */
+function parseCostFields(body: Record<string, unknown>): Record<string, number | null> | null {
+  const out: Record<string, number | null> = {};
+  for (const key of COST_FIELDS) {
+    if (body[key] === undefined) continue;
+    const v = parseOptionalDecimal(body[key]);
+    if (v === undefined) return null;
+    out[key] = v;
+  }
+  return out;
+}
+
 function parseOptionalDate(value: unknown): Date | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
@@ -89,6 +116,7 @@ router.post("/", requireManager, async (req, res) => {
       extension_amount?: number | string | null;
       total_paid?: number | string | null;
       destaged_at?: string | null;
+      referred_by?: string | null;
     };
 
     if (!body.address?.trim()) {
@@ -123,6 +151,10 @@ router.post("/", requireManager, async (req, res) => {
     if (body.destaged_at !== undefined && destagedAt === undefined) {
       return res.status(400).json({ message: "destaged_at must be a valid date" });
     }
+    const costs = parseCostFields(req.body as Record<string, unknown>);
+    if (!costs) {
+      return res.status(400).json({ message: "Money fields must be non-negative numbers" });
+    }
     // Optional visit times ("HH:MM"): stage_start_time, stage_end_time, destage_start_time, destage_end_time.
     const times = resolveVisitTimes(req.body as Record<string, unknown>);
     if ("error" in times) return res.status(400).json({ message: times.error });
@@ -148,6 +180,8 @@ router.post("/", requireManager, async (req, res) => {
         extension_amount: extensionAmount ?? null,
         total_paid: totalPaid ?? null,
         destaged_at: destagedAt ?? null,
+        referred_by: typeof body.referred_by === "string" ? body.referred_by.trim() || null : null,
+        ...costs,
         ...times.data,
         status: "planning",
         created_by: userId,
@@ -208,6 +242,7 @@ router.put("/:id", requireManager, async (req, res) => {
       extension_amount?: number | string | null;
       total_paid?: number | string | null;
       destaged_at?: string | null;
+      referred_by?: string | null;
     };
 
     const amount = parseOptionalDecimal(body.amount);
@@ -228,10 +263,15 @@ router.put("/:id", requireManager, async (req, res) => {
     if (body.destaged_at !== undefined && destagedAt === undefined) {
       return res.status(400).json({ message: "destaged_at must be a valid date" });
     }
+    const costs = parseCostFields(req.body as Record<string, unknown>);
+    if (!costs) {
+      return res.status(400).json({ message: "Money fields must be non-negative numbers" });
+    }
     const times = resolveVisitTimes(req.body as Record<string, unknown>, existing);
     if ("error" in times) return res.status(400).json({ message: times.error });
 
-    const data: Record<string, unknown> = { ...times.data };
+    const data: Record<string, unknown> = { ...times.data, ...costs };
+    if (body.referred_by !== undefined) data.referred_by = body.referred_by?.trim() || null;
     if (body.address !== undefined) data.address = body.address.trim();
     if (body.city !== undefined) data.city = body.city.trim();
     if (body.state !== undefined) data.state = body.state.trim();

@@ -131,6 +131,17 @@ export interface Job {
   total_paid: string | null;
   /** Date furniture was destaged / pulled. */
   destaged_at: string | null;
+  /** Who referred the client. */
+  referred_by: string | null;
+  /** Tracking-sheet money fields (Prisma Decimal → string). Initial bid = amount + discount. */
+  discount: string | null;
+  special_purchases: string | null;
+  stage_mover_cost: string | null;
+  stage_labor_cost: string | null;
+  stage_other_cost: string | null;
+  destage_mover_cost: string | null;
+  destage_labor_cost: string | null;
+  destage_other_cost: string | null;
   /**
    * Optional visit times, "HH:MM" in the business time zone. A null start
    * means the visit is all day; a null end means it lasts 2 hours.

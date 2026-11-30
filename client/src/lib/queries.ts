@@ -241,6 +241,44 @@ export interface RevenueReport {
   top_clients: { client_name: string; revenue: number; job_count: number; market_value: number }[];
 }
 
+export interface ProfitJobRow {
+  id: string;
+  address: string;
+  client_name: string;
+  start_date: string;
+  revenue: number;
+  costs: number;
+  net: number;
+  margin_pct: number;
+}
+
+// A type alias (not an interface) so it fits the charts' index-signature props.
+export type ProfitPeriod = {
+  revenue: number;
+  costs: number;
+  net: number;
+  job_count: number;
+};
+
+export interface ProfitReport {
+  job_count: number;
+  jobs_with_costs: number;
+  jobs_with_referral: number;
+  revenue: number;
+  costs: number;
+  net_income: number;
+  margin_pct: number;
+  avg_net_per_job: number;
+  cost_breakdown: { special_purchases: number; movers: number; labor: number; other: number };
+  avg_stage_day_cost: number;
+  avg_destage_day_cost: number;
+  discounts: { total: number; job_count: number; avg_pct: number };
+  monthly: ({ month: string } & ProfitPeriod)[];
+  yearly: ({ year: string } & ProfitPeriod)[];
+  by_referral: { name: string; job_count: number; revenue: number; net: number; tracked: number }[];
+  lowest_margin_jobs: ProfitJobRow[];
+}
+
 export interface DemandReport {
   by_category: {
     category: string;
@@ -348,6 +386,13 @@ export function useRevenueReport() {
   });
 }
 
+export function useProfitReport() {
+  return useQuery({
+    queryKey: ["stats", "reports", "profit"],
+    queryFn: () => api.get<ProfitReport>("/stats/reports/profit"),
+  });
+}
+
 export function useDemandReport() {
   return useQuery({
     queryKey: ["stats", "reports", "demand"],
@@ -415,6 +460,15 @@ interface CreateJobInput {
   extension_amount?: number | null;
   total_paid?: number | null;
   destaged_at?: string | null;
+  referred_by?: string | null;
+  discount?: number | null;
+  special_purchases?: number | null;
+  stage_mover_cost?: number | null;
+  stage_labor_cost?: number | null;
+  stage_other_cost?: number | null;
+  destage_mover_cost?: number | null;
+  destage_labor_cost?: number | null;
+  destage_other_cost?: number | null;
   stage_start_time?: string | null;
   stage_end_time?: string | null;
   destage_start_time?: string | null;
@@ -443,6 +497,7 @@ export function useUpdateJob(id: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["jobs"] });
       qc.invalidateQueries({ queryKey: ["jobs", id] });
+      qc.invalidateQueries({ queryKey: ["stats"] }); // reports read job money fields
     },
   });
 }

@@ -5,6 +5,7 @@ import {
   useInventoryValueReport,
   useDamageLossReport,
   useRevenueReport,
+  useProfitReport,
   useDemandReport,
   useActivityReport,
 } from "../lib/queries";
@@ -105,7 +106,7 @@ function VerticalBars({
   if (allZero) {
     return <p className="report-empty">{emptyLabel}</p>;
   }
-  const money = valueKey === "revenue" || valueKey === "extensions";
+  const money = valueKey === "revenue" || valueKey === "extensions" || valueKey === "net";
   return (
     <div className="vbars">
       {items.map((m) => {
@@ -221,6 +222,169 @@ function RevenueTab() {
           <p className="report-empty">
             Add Amount, Monthly rate, and Total paid on jobs to unlock revenue charts.
           </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Tab: Profit ──────────────────────────────────────────────────────────────
+
+const COST_PARTS: { key: "special_purchases" | "movers" | "labor" | "other"; label: string; color: string }[] = [
+  { key: "special_purchases", label: "Special purchases", color: "var(--brand)" },
+  { key: "movers", label: "Movers", color: "var(--teal)" },
+  { key: "labor", label: "Labor", color: "var(--amber)" },
+  { key: "other", label: "Other", color: "var(--gray)" },
+];
+
+function ProfitTab() {
+  const { data, isLoading } = useProfitReport();
+
+  if (isLoading) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="report-stats">
+          <Skel h={80} /><Skel h={80} /><Skel h={80} /><Skel h={80} />
+        </div>
+        <Skel h={120} />
+        <Skel h={160} />
+      </div>
+    );
+  }
+  if (!data) return null;
+
+  if (data.jobs_with_costs === 0 && data.jobs_with_referral === 0) {
+    return (
+      <div className="card report-wide">
+        <p className="report-empty">
+          Add costs (special purchases, movers, labor) and who referred the client under a job's Financial details to see net income here.
+        </p>
+      </div>
+    );
+  }
+
+  const costTotal = Object.values(data.cost_breakdown).reduce((s, n) => s + n, 0);
+  const maxRef = Math.max(...data.by_referral.map((r) => r.revenue), 1);
+  const maxYear = Math.max(...data.yearly.map((y) => y.revenue), 1);
+  const hasRecent = data.monthly.some((m) => m.job_count > 0);
+
+  return (
+    <div className="report-tab">
+      <div className="report-stats">
+        <StatCard label="Net income" value={fmt$Full(data.net_income)} sub={`${data.jobs_with_costs}/${data.job_count} jobs with costs`} accent />
+        <StatCard label="Margin" value={data.revenue > 0 ? fmtPct(data.margin_pct) : "—"} sub={`on ${fmt$(data.revenue)} revenue`} tone={data.margin_pct < 50 && data.revenue > 0 ? "amber" : undefined} />
+        <StatCard label="Avg net per job" value={data.avg_net_per_job ? fmt$Full(data.avg_net_per_job) : "—"} />
+        <StatCard label="Total costs" value={fmt$Full(data.costs)} sub="purchases + visit costs" />
+      </div>
+
+      <div className="report-stats">
+        <StatCard label="Avg staging day" value={data.avg_stage_day_cost > 0 ? fmt$Full(data.avg_stage_day_cost) : "—"} sub="movers + labor + other" />
+        <StatCard label="Avg destaging day" value={data.avg_destage_day_cost > 0 ? fmt$Full(data.avg_destage_day_cost) : "—"} sub="movers + labor + other" />
+        <StatCard
+          label="Discounts given"
+          value={data.discounts.total > 0 ? fmt$Full(data.discounts.total) : "—"}
+          sub={data.discounts.job_count > 0 ? `${data.discounts.job_count} job${data.discounts.job_count !== 1 ? "s" : ""} · avg ${data.discounts.avg_pct}% off bid` : undefined}
+        />
+      </div>
+
+      {costTotal > 0 && (
+        <div>
+          <SectionHeader title="Where the costs go" />
+          <div className="card report-chart">
+            <div style={{ height: 12, borderRadius: 999, background: "#F1EBF8", overflow: "hidden", display: "flex", gap: 2, marginBottom: 12 }}>
+              {COST_PARTS.map((p) => {
+                const v = data.cost_breakdown[p.key];
+                return v > 0 ? <div key={p.key} style={{ width: `${(v / costTotal) * 100}%`, background: p.color }} title={`${p.label}: ${fmt$Full(v)}`} /> : null;
+              })}
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 14 }}>
+              {COST_PARTS.map((p) => (
+                <span key={p.key} style={{ fontSize: 13, color: "var(--ink-secondary)", display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ width: 10, height: 10, borderRadius: 3, background: p.color, display: "inline-block" }} />
+                  {p.label} {fmt$Full(data.cost_breakdown[p.key])}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {hasRecent && (
+        <div>
+          <SectionHeader title="Net income — last 12 months" />
+          <div className="card report-chart">
+            <VerticalBars items={data.monthly} valueKey="net" emptyLabel="No profit recorded in the last 12 months" />
+          </div>
+        </div>
+      )}
+
+      {data.yearly.length > 0 && (
+        <div>
+          <SectionHeader title="By year" />
+          <div className="card report-list">
+            {data.yearly.map((y, i) => (
+              <div key={y.year} style={{ padding: "12px 16px", borderBottom: i < data.yearly.length - 1 ? "1px solid var(--row-divider)" : undefined }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>{y.year}</span>
+                  <span style={{ fontSize: 13, color: "var(--ink-secondary)", fontWeight: 600 }}>
+                    {fmt$Full(y.net)} net · {y.job_count} job{y.job_count !== 1 ? "s" : ""}
+                  </span>
+                </div>
+                <div className="report-bar">
+                  <span style={{ background: "var(--brand)", width: `${Math.max(0, (y.net / maxYear) * 100)}%` }} />
+                </div>
+                <p style={{ fontSize: 12, color: "var(--ink-secondary)", marginTop: 6 }}>
+                  {fmt$Full(y.revenue)} revenue − {fmt$Full(y.costs)} costs
+                  {y.revenue > 0 ? ` · ${Math.round((y.net / y.revenue) * 100)}% margin` : ""}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {data.by_referral.length > 0 && (
+        <div>
+          <SectionHeader title="Top referral sources" />
+          <div className="card report-list">
+            {data.by_referral.map((r, i) => (
+              <div key={r.name} style={{ padding: "12px 16px", borderBottom: i < data.by_referral.length - 1 ? "1px solid var(--row-divider)" : undefined }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                  <span style={{ fontSize: 14, fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {r.name}
+                  </span>
+                  <span style={{ fontSize: 13, color: "var(--ink-secondary)", fontWeight: 600, flexShrink: 0 }}>
+                    {fmt$Full(r.revenue)} · {r.job_count} job{r.job_count !== 1 ? "s" : ""}
+                  </span>
+                </div>
+                <Bar pct={(r.revenue / maxRef) * 100} />
+                {r.tracked > 0 && (
+                  <p style={{ fontSize: 12, color: "var(--ink-secondary)", marginTop: 6 }}>
+                    {fmt$Full(r.net)} net{r.tracked < r.job_count ? ` (${r.tracked} with costs)` : ""}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {data.lowest_margin_jobs.length > 0 && (
+        <div>
+          <SectionHeader title="Lowest-margin jobs" />
+          <div className="list-card">
+            {data.lowest_margin_jobs.map((j) => (
+              <div key={j.id} className="list-row">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <p style={{ fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{j.address}</p>
+                  <p style={{ fontSize: 13, color: "var(--ink-secondary)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {j.client_name} · {fmt$Full(j.revenue)} − {fmt$Full(j.costs)}
+                  </p>
+                </div>
+                <span className={`badge ${j.margin_pct < 50 ? "badge-amber" : "badge-brand"}`}>{j.margin_pct}%</span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -908,10 +1072,11 @@ function DamageLossTab() {
 
 // ─── Main Reports page ────────────────────────────────────────────────────────
 
-type Tab = "revenue" | "demand" | "activity" | "utilization" | "performance" | "value" | "damage";
+type Tab = "revenue" | "profit" | "demand" | "activity" | "utilization" | "performance" | "value" | "damage";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "revenue",     label: "Revenue" },
+  { key: "profit",      label: "Profit" },
   { key: "demand",      label: "Demand" },
   { key: "activity",    label: "Activity" },
   { key: "utilization", label: "Utilization" },
@@ -922,6 +1087,7 @@ const TABS: { key: Tab; label: string }[] = [
 
 const TAB_BLURB: Record<Tab, string> = {
   revenue: "What jobs have earned and what's in the pipeline",
+  profit: "What's left after special purchases, movers and labor",
   demand: "Which pieces and categories get booked most",
   activity: "When furniture goes out and comes back",
   utilization: "How much of the inventory is working",
@@ -962,6 +1128,7 @@ export function Reports() {
 
         <div key={tab} className="animate-in" style={{ paddingBottom: 32 }}>
           {tab === "revenue"     && <RevenueTab />}
+          {tab === "profit"      && <ProfitTab />}
           {tab === "demand"      && <DemandTab />}
           {tab === "activity"    && <ActivityTab />}
           {tab === "utilization" && <UtilizationTab />}
