@@ -12,9 +12,51 @@ import { EditJobModal } from "./EditJobModal";
 import { AssignItemsModal } from "./AssignItemsModal";
 import { ItemStatusPill, JobStatusPill } from "../../components/b2";
 
+const COST_FIELDS = [
+  "special_purchases",
+  "stage_mover_cost",
+  "stage_labor_cost",
+  "stage_other_cost",
+  "destage_mover_cost",
+  "destage_labor_cost",
+  "destage_other_cost",
+] as const;
+
 function hasFinancialData(job: Job): boolean {
-  return [job.amount, job.monthly_rate, job.market_value, job.extension_amount, job.total_paid]
-    .some((v) => v != null && v !== "");
+  return [
+    job.amount, job.monthly_rate, job.market_value, job.extension_amount, job.total_paid,
+    job.referred_by, job.discount, ...COST_FIELDS.map((k) => job[k]),
+  ].some((v) => v != null && v !== "");
+}
+
+function hasCostData(job: Job): boolean {
+  return COST_FIELDS.some((k) => job[k] != null && job[k] !== "");
+}
+
+const n = (v: string | null) => (v != null && v !== "" ? Number(v) || 0 : 0);
+
+/** Same rule as the server's reports: total paid, else amount + extension. */
+function jobRevenue(job: Job): number {
+  if (job.total_paid != null && job.total_paid !== "") return n(job.total_paid);
+  return n(job.amount) + n(job.extension_amount);
+}
+
+function jobCosts(job: Job): number {
+  return COST_FIELDS.reduce((s, k) => s + n(job[k]), 0);
+}
+
+function visitCost(job: Job, prefix: "stage" | "destage"): string {
+  const mover = n(job[`${prefix}_mover_cost`]);
+  const labor = n(job[`${prefix}_labor_cost`]);
+  const other = n(job[`${prefix}_other_cost`]);
+  const total = mover + labor + other;
+  if (total === 0) return "—";
+  const parts = [
+    mover > 0 ? `movers ${formatCurrency(mover)}` : null,
+    labor > 0 ? `labor ${formatCurrency(labor)}` : null,
+    other > 0 ? `other ${formatCurrency(other)}` : null,
+  ].filter(Boolean);
+  return `${formatCurrency(total)} · ${parts.join(", ")}`;
 }
 
 function BackIcon() {
@@ -271,6 +313,36 @@ export function JobDetail() {
                   <div style={{ fontSize: 12, color: "var(--text-tertiary)", marginBottom: 6 }}>Total paid</div>
                   <div style={{ fontSize: 13, fontWeight: 500 }}>{formatCurrency(job.total_paid)}</div>
                 </div>
+                {(job.referred_by || job.discount) && (
+                  <div className="pair-grid" style={{ marginTop: 10, maxWidth: "none" }}>
+                    <div className="card" style={{ marginBottom: 0 }}>
+                      <div style={{ fontSize: 12, color: "var(--text-tertiary)", marginBottom: 6 }}>Referred by</div>
+                      <div style={{ fontSize: 13, fontWeight: 500 }}>{job.referred_by || "—"}</div>
+                    </div>
+                    <div className="card" style={{ marginBottom: 0 }}>
+                      <div style={{ fontSize: 12, color: "var(--text-tertiary)", marginBottom: 6 }}>Discount</div>
+                      <div style={{ fontSize: 13, fontWeight: 500 }}>{formatCurrency(job.discount)}</div>
+                    </div>
+                  </div>
+                )}
+                {hasCostData(job) && (
+                  <div className="card" style={{ marginTop: 10, marginBottom: 0 }}>
+                    {[
+                      ["Special purchases", n(job.special_purchases) > 0 ? formatCurrency(job.special_purchases) : "—"],
+                      ["Staging day", visitCost(job, "stage")],
+                      ["Destaging day", visitCost(job, "destage")],
+                    ].map(([label, value]) => (
+                      <div key={label} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, marginBottom: 6 }}>
+                        <span style={{ color: "var(--text-tertiary)" }}>{label}</span>
+                        <span style={{ textAlign: "right" }}>{value}</span>
+                      </div>
+                    ))}
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, fontWeight: 600, borderTop: "1px solid var(--row-divider)", paddingTop: 8, marginTop: 4 }}>
+                      <span>Net income</span>
+                      <span>{formatCurrency(jobRevenue(job) - jobCosts(job))}</span>
+                    </div>
+                  </div>
+                )}
                 <p style={{ fontSize: 11, color: "var(--text-tertiary)", marginTop: 8 }}>
                   Revenue trends and comparisons are in Reports.
                 </p>

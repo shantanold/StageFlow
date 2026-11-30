@@ -175,6 +175,20 @@ model Job {
   total_paid        Decimal?  @db.Decimal(10, 2)
   /// Date furniture was destaged / pulled from the home (Excel "Destaged").
   destaged_at       DateTime? @db.Date
+  /// Who referred the client (Tracking Sheet "Refered By").
+  referred_by       String?
+  /// Discount off the initial bid; initial bid = amount + discount (Tracking Sheet "Discount").
+  discount          Decimal?  @db.Decimal(10, 2)
+  /// Furniture bought specifically for this job (Tracking Sheet "Special Purchases").
+  special_purchases Decimal?  @db.Decimal(10, 2)
+  /// Staging-day costs (Tracking Sheet "Staging Day" mover / labor / other).
+  stage_mover_cost  Decimal?  @db.Decimal(10, 2)
+  stage_labor_cost  Decimal?  @db.Decimal(10, 2)
+  stage_other_cost  Decimal?  @db.Decimal(10, 2)
+  /// Destaging-day costs (Tracking Sheet "De Staging Day" mover / labor / other).
+  destage_mover_cost Decimal? @db.Decimal(10, 2)
+  destage_labor_cost Decimal? @db.Decimal(10, 2)
+  destage_other_cost Decimal? @db.Decimal(10, 2)
   /// Optional time of day for the staging (install) visit on start_date, "HH:MM"
   /// in the org's time zone. Null means all day. End null means 2 hours after start.
   stage_start_time  String?

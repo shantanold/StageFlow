@@ -226,12 +226,14 @@ router.get("/reports/job-performance", async (_req, res) => {
         ? Math.round(durations.reduce((s, d) => s + d, 0) / durations.length)
         : 0;
 
-    // On-time: actual_end_date <= expected_end_date
-    const onTimeCount = completedJobs.filter((j) => {
-      if (!j.actual_end_date) return false;
-      return new Date(j.actual_end_date) <= new Date(j.expected_end_date);
-    }).length;
-    const onTimeRatePct = totalCompleted > 0 ? Math.round((onTimeCount / totalCompleted) * 100) : 0;
+    // On-time: actual_end_date <= expected_end_date. Jobs with no recorded close
+    // date (e.g. imported history) are unknown, not late, so they're left out.
+    const withCloseDate = completedJobs.filter((j) => j.actual_end_date);
+    const onTimeCount = withCloseDate.filter(
+      (j) => new Date(j.actual_end_date!) <= new Date(j.expected_end_date),
+    ).length;
+    const onTimeRatePct =
+      withCloseDate.length > 0 ? Math.round((onTimeCount / withCloseDate.length) * 100) : 0;
 
     // Top clients by completed job count
     const clientMap = new Map<string, number>();
@@ -521,6 +523,184 @@ router.get("/reports/revenue", async (_req, res) => {
       job_count: jobs.length,
       monthly,
       top_clients: topClients,
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: "Server error" });
+  }
+});
+
+// ─── GET /stats/reports/profit ───────────────────────────────────────────────
+// Net income per job from the Project Tracking Sheet fields: revenue minus
+// special purchases and staging / destaging day mover, labor and other costs.
+
+function num(v: unknown): number {
+  return v != null ? Number(v) || 0 : 0;
+}
+
+router.get("/reports/profit", async (_req, res) => {
+  try {
+    const jobs = await prisma.job.findMany({
+      where: { status: { not: "cancelled" } },
+      select: {
+        id: true,
+        address: true,
+        client_name: true,
+        start_date: true,
+        amount: true,
+        extension_amount: true,
+        total_paid: true,
+        referred_by: true,
+        discount: true,
+        special_purchases: true,
+        stage_mover_cost: true,
+        stage_labor_cost: true,
+        stage_other_cost: true,
+        destage_mover_cost: true,
+        destage_labor_cost: true,
+        destage_other_cost: true,
+      },
+    });
+
+    const rows = jobs.map((j) => {
+      const special = num(j.special_purchases);
+      const movers = num(j.stage_mover_cost) + num(j.destage_mover_cost);
+      const labor = num(j.stage_labor_cost) + num(j.destage_labor_cost);
+      const other = num(j.stage_other_cost) + num(j.destage_other_cost);
+      const stageDay = num(j.stage_mover_cost) + num(j.stage_labor_cost) + num(j.stage_other_cost);
+      const destageDay =
+        num(j.destage_mover_cost) + num(j.destage_labor_cost) + num(j.destage_other_cost);
+      const costs = special + movers + labor + other;
+      const revenue = jobRevenue(j);
+      const tracked = [
+        j.special_purchases, j.stage_mover_cost, j.stage_labor_cost, j.stage_other_cost,
+        j.destage_mover_cost, j.destage_labor_cost, j.destage_other_cost,
+      ].some((v) => v != null);
+      return {
+        job: j, revenue, costs, special, movers, labor, other, stageDay, destageDay, tracked,
+        net: revenue - costs,
+        discount: num(j.discount),
+      };
+    });
+
+    // Profit figures only count jobs whose costs were recorded, so jobs with
+    // revenue but no cost entries don't read as 100% margin.
+    const tracked = rows.filter((r) => r.tracked);
+    const sum = (list: typeof rows, f: (r: (typeof rows)[number]) => number) =>
+      roundMoney(list.reduce((s, r) => s + f(r), 0));
+
+    const revenue = sum(tracked, (r) => r.revenue);
+    const costs = sum(tracked, (r) => r.costs);
+    const net = roundMoney(revenue - costs);
+
+    const discounted = rows.filter((r) => r.discount > 0);
+    const discountPcts = discounted
+      .map((r) => {
+        const bid = r.revenue + r.discount;
+        return bid > 0 ? r.discount / bid : null;
+      })
+      .filter((n): n is number => n != null);
+
+    const withStageCost = tracked.filter((r) => r.stageDay > 0);
+    const withDestageCost = tracked.filter((r) => r.destageDay > 0);
+
+    // Last 12 months, by staging (start) month.
+    const monthMap = new Map<string, { revenue: number; costs: number; net: number; job_count: number }>();
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date();
+      d.setUTCDate(1);
+      d.setUTCHours(0, 0, 0, 0);
+      d.setUTCMonth(d.getUTCMonth() - i);
+      monthMap.set(monthKey(d), { revenue: 0, costs: 0, net: 0, job_count: 0 });
+    }
+    const yearMap = new Map<string, { revenue: number; costs: number; net: number; job_count: number }>();
+    for (const r of tracked) {
+      const d = new Date(r.job.start_date);
+      for (const [map, key, create] of [
+        [monthMap, monthKey(d), false],
+        [yearMap, String(d.getUTCFullYear()), true],
+      ] as const) {
+        let b = map.get(key);
+        if (!b && create) {
+          b = { revenue: 0, costs: 0, net: 0, job_count: 0 };
+          map.set(key, b);
+        }
+        if (!b) continue;
+        b.revenue = roundMoney(b.revenue + r.revenue);
+        b.costs = roundMoney(b.costs + r.costs);
+        b.net = roundMoney(b.net + r.net);
+        b.job_count += 1;
+      }
+    }
+
+    // Referral sources across all jobs (grouped case-insensitively).
+    const refMap = new Map<string, { name: string; job_count: number; revenue: number; net: number; tracked: number }>();
+    for (const r of rows) {
+      const name = r.job.referred_by?.trim();
+      if (!name) continue;
+      const key = name.toLowerCase().replace(/\s+/g, " ");
+      const cur = refMap.get(key) ?? { name, job_count: 0, revenue: 0, net: 0, tracked: 0 };
+      cur.job_count += 1;
+      cur.revenue = roundMoney(cur.revenue + r.revenue);
+      if (r.tracked) {
+        cur.net = roundMoney(cur.net + r.net);
+        cur.tracked += 1;
+      }
+      refMap.set(key, cur);
+    }
+
+    const jobRow = (r: (typeof rows)[number]) => ({
+      id: r.job.id,
+      address: r.job.address,
+      client_name: r.job.client_name,
+      start_date: r.job.start_date,
+      revenue: roundMoney(r.revenue),
+      costs: roundMoney(r.costs),
+      net: roundMoney(r.net),
+      margin_pct: r.revenue > 0 ? Math.round((r.net / r.revenue) * 100) : 0,
+    });
+
+    return res.json({
+      job_count: rows.length,
+      jobs_with_costs: tracked.length,
+      jobs_with_referral: rows.filter((r) => r.job.referred_by?.trim()).length,
+      revenue,
+      costs,
+      net_income: net,
+      margin_pct: revenue > 0 ? Math.round((net / revenue) * 100) : 0,
+      avg_net_per_job: tracked.length > 0 ? roundMoney(net / tracked.length) : 0,
+      cost_breakdown: {
+        special_purchases: sum(tracked, (r) => r.special),
+        movers: sum(tracked, (r) => r.movers),
+        labor: sum(tracked, (r) => r.labor),
+        other: sum(tracked, (r) => r.other),
+      },
+      avg_stage_day_cost:
+        withStageCost.length > 0 ? roundMoney(sum(withStageCost, (r) => r.stageDay) / withStageCost.length) : 0,
+      avg_destage_day_cost:
+        withDestageCost.length > 0
+          ? roundMoney(sum(withDestageCost, (r) => r.destageDay) / withDestageCost.length)
+          : 0,
+      discounts: {
+        total: sum(discounted, (r) => r.discount),
+        job_count: discounted.length,
+        avg_pct:
+          discountPcts.length > 0
+            ? Math.round((discountPcts.reduce((s, n) => s + n, 0) / discountPcts.length) * 100)
+            : 0,
+      },
+      monthly: Array.from(monthMap.entries()).map(([month, v]) => ({ month, ...v })),
+      yearly: Array.from(yearMap.entries())
+        .map(([year, v]) => ({ year, ...v }))
+        .sort((a, b) => a.year.localeCompare(b.year)),
+      by_referral: Array.from(refMap.values())
+        .sort((a, b) => b.revenue - a.revenue || b.job_count - a.job_count)
+        .slice(0, 10),
+      lowest_margin_jobs: tracked
+        .filter((r) => r.revenue > 0)
+        .sort((a, b) => a.net / a.revenue - b.net / b.revenue)
+        .slice(0, 5)
+        .map(jobRow),
     });
   } catch (err) {
     console.error(err);
