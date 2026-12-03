@@ -196,8 +196,15 @@ export function needsPricing(item: { purchase_cost?: string | number | null }): 
   return cost === 0;
 }
 
-export function unpricedItems<T extends { purchase_cost?: string | number | null }>(items: T[]): T[] {
-  return items.filter(needsPricing);
+/** Placeholder records not yet tied to a real furniture item; never priced one by one. */
+const PRICING_EXCLUDED_NAMES = new Set(["red dot home services"]);
+
+export function isPricingPlaceholder(item: { name?: string | null }): boolean {
+  return PRICING_EXCLUDED_NAMES.has((item.name ?? "").trim().toLowerCase());
+}
+
+export function unpricedItems<T extends { name?: string | null; purchase_cost?: string | number | null }>(items: T[]): T[] {
+  return items.filter((item) => needsPricing(item) && !isPricingPlaceholder(item));
 }
 
 /**
